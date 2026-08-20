@@ -116,20 +116,27 @@ so those come first — which makes the PK index a *dedupe* index and useless fo
 range scans, because its second column is `trade_id`, not `ts`.
 
 Hence `idx_ticks_symbol_ts (symbol, ts DESC)`, which is what every real query
-actually needs. Measured with `make bench` on 2.18M ticks:
+actually needs. Measured with `make bench` on 2.93M ticks:
 
 | query | with index | without | speedup | plan with | plan without |
 |---|---:|---:|---:|---|---|
-| `latest_price` | 0.277 ms | 93.284 ms | **336×** | Index Scan | Seq Scan + Sort |
-| `tick_range_1h` | 0.892 ms | 9.407 ms | **10.5×** | Index Scan | Seq Scan + Sort |
-| `tick_range_aggregate_1h` | 11.141 ms | 11.968 ms | 1.1× | Seq Scan | Seq Scan |
-| `ohlcv_day` | 3.129 ms | 3.265 ms | 1.0× | Index Scan | Index Scan |
+| `latest_price` | 0.399 ms | 109.882 ms | **275×** | Merge Append → Index Scan | Gather Merge → Sort → Seq Scan |
+| `tick_range_1h` | 0.868 ms | 18.064 ms | **20.8×** | Incremental Sort → Index Scan | Gather Merge → Sort → Seq Scan |
+| `tick_range_aggregate_1h` | 7.117 ms | 16.465 ms | 2.3× | Bitmap Heap Scan | Gather → Seq Scan |
+| `ohlcv_day` | 3.088 ms | 3.130 ms | 1.0× | Index Scan | Index Scan |
 
-The last two rows matter as much as the first two. The aggregate query reads
-every row in its window, so an index buys nothing — the planner correctly picks
-a sequential scan either way. And `ohlcv_day` is unaffected because it reads a
-different table with its own index. An index that "speeds everything up" usually
-means the benchmark was measuring cache warmth.
+The last row matters as much as the first. `ohlcv_day` is completely unaffected
+because it reads a different table with its own index — an index that "speeds
+everything up" usually means the benchmark was measuring cache warmth rather
+than the index.
+
+The spread across the other three is the interesting part, and it tracks how
+much work the query does per row returned. `latest_price` wants exactly one row
+from the newest end, so the index turns a parallel scan-and-sort of every
+partition into a single seek. `tick_range_1h` returns 500 rows and still wins
+big. `tick_range_aggregate_1h` has to read every row in its window regardless,
+so the index only saves the scan of *other* symbols — a bitmap index scan
+instead of a sequential one, worth 2.3× rather than two orders of magnitude.
 
 *Why not two separate indexes on `symbol` and `ts`?* Postgres would have to scan
 both and combine them via a bitmap, materialising every BTCUSDT row ever
