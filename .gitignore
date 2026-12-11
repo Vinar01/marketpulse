@@ -11,3 +11,12 @@ frontend/dist/
 evals/reports/
 *.log
 .DS_Store
+
+# Generated packaging and TypeScript build files
+build/
+dist/
+*.tsbuildinfo
+
+# Local environment variants
+.env.*
+!.env.example

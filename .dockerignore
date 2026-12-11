@@ -9,3 +9,8 @@ frontend/dist/
 evals/reports/
 .pytest_cache/
 *.log
+
+# Generated packaging and TypeScript build files
+build/
+dist/
+*.tsbuildinfo
